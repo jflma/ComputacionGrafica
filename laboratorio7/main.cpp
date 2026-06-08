@@ -127,6 +127,9 @@ float cameraAngleX = 20.0f;
 float cameraAngleY = -30.0f;
 float cameraDistance = 20.0f;
 Vector3 cameraTarget = {0.0f, 0.0f, 0.0f};
+float cameraFov = 45.0f;
+float cameraNear = 0.1f;
+float cameraFar = 100.0f;
 
 void applyCamera() {
     float radX = cameraAngleX * M_PI / 180.0f;
@@ -148,13 +151,15 @@ void applyCamera() {
 enum class EditorState {
     IDLE,
     INPUTTING_CREATION_PARAMS,
-    TRANSFORMING_SELECTED_OBJECT
+    TRANSFORMING_SELECTED_OBJECT,
+    INPUTTING_PERSPECTIVE_PARAMS
 };
 EditorState currentState = EditorState::IDLE;
 ObjectType pendingObjectType;
 int startMouseX = 0, startMouseY = 0;
 
 int creationStep = 0;
+int perspectiveStep = 0;
 Vector3 pendingPos = {0.0f, 0.0f, 0.0f};
 float pendingScale = 1.0f;
 
@@ -214,7 +219,7 @@ int pickObject(int x, int y) {
     gluPickMatrix((GLdouble)x, (GLdouble)(viewport[3] - y), 5.0, 5.0, viewport);
     
     float aspect = (float)viewport[2] / (float)viewport[3];
-    gluPerspective(45.0f, aspect, 0.1f, 100.0f);
+    gluPerspective(cameraFov, aspect, cameraNear, cameraFar);
 
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
@@ -316,7 +321,16 @@ void drawHUD() {
     glDisable(GL_DEPTH_TEST);
     glColor3f(0.0f, 0.0f, 0.0f); 
 
-    if (currentState == EditorState::INPUTTING_CREATION_PARAMS) {
+    if (currentState == EditorState::INPUTTING_PERSPECTIVE_PARAMS) {
+        renderText(10, 20, "Modificando Proyeccion en Perspectiva");
+        
+        std::string prompt;
+        if (perspectiveStep == 0) prompt = "FOV (grados, ej. 45): ";
+        else if (perspectiveStep == 1) prompt = "Plano Cercano (Near, ej. 0.1): ";
+        else if (perspectiveStep == 2) prompt = "Plano Lejano (Far, ej. 100): ";
+        
+        renderText(10, 45, prompt + scaleInputBuffer + "_");
+    } else if (currentState == EditorState::INPUTTING_CREATION_PARAMS) {
         std::string typeStr = (pendingObjectType == ObjectType::CUBE) ? "Cubo" :
                               (pendingObjectType == ObjectType::SPHERE) ? "Esfera" :
                               (pendingObjectType == ObjectType::TORUS) ? "Toro" : "Tetera";
@@ -390,7 +404,7 @@ void reshape(int w, int h) {
     glViewport(0, 0, w, h);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
-    gluPerspective(45.0f, aspect, 0.1f, 100.0f);
+    gluPerspective(cameraFov, aspect, cameraNear, cameraFar);
     glMatrixMode(GL_MODELVIEW);
 }
 
@@ -400,10 +414,14 @@ void menuCallback(int option) {
         case 2: pendingObjectType = ObjectType::SPHERE; currentState = EditorState::INPUTTING_CREATION_PARAMS; break;
         case 3: pendingObjectType = ObjectType::TORUS; currentState = EditorState::INPUTTING_CREATION_PARAMS; break;
         case 4: pendingObjectType = ObjectType::TEAPOT; currentState = EditorState::INPUTTING_CREATION_PARAMS; break;
+        case 6: currentState = EditorState::INPUTTING_PERSPECTIVE_PARAMS; break;
         case 5: exit(0); break;
     }
     if (option >= 1 && option <= 4) {
         creationStep = 0;
+        scaleInputBuffer = "";
+    } else if (option == 6) {
+        perspectiveStep = 0;
         scaleInputBuffer = "";
     }
     glutPostRedisplay();
@@ -415,11 +433,50 @@ void createMenu() {
     glutAddMenuEntry("Agregar Esfera", 2);
     glutAddMenuEntry("Agregar Toro", 3);
     glutAddMenuEntry("Agregar Tetera", 4);
+    glutAddMenuEntry("Modificar Perspectiva", 6);
     glutAddMenuEntry("Salir", 5);
     glutAttachMenu(GLUT_RIGHT_BUTTON);
 }
 
+void reshape(int w, int h); // Forward declaration
+
 void keyboard(unsigned char key, int x, int y) {
+    if (currentState == EditorState::INPUTTING_PERSPECTIVE_PARAMS) {
+        if (key >= '0' && key <= '9' || key == '.' || key == '-') {
+            scaleInputBuffer += key;
+        } else if (key == 8 && scaleInputBuffer.length() > 0) {  
+            scaleInputBuffer.pop_back();
+        } else if (key == 13) { 
+            float val = 0.0f;
+            bool hasValue = false;
+            if (!scaleInputBuffer.empty()) {
+                try {
+                    val = std::stof(scaleInputBuffer);
+                    hasValue = true;
+                } catch (...) {}
+            }
+            
+            if (perspectiveStep == 0) {
+                if (hasValue && val > 0.0f && val < 180.0f) cameraFov = val;
+                perspectiveStep++;
+            } else if (perspectiveStep == 1) {
+                if (hasValue && val > 0.0f) cameraNear = val;
+                perspectiveStep++;
+            } else if (perspectiveStep == 2) {
+                if (hasValue && val > cameraNear) cameraFar = val;
+                
+                int w = glutGet(GLUT_WINDOW_WIDTH);
+                int h = glutGet(GLUT_WINDOW_HEIGHT);
+                reshape(w, h);
+                
+                currentState = EditorState::IDLE;
+            }
+            scaleInputBuffer = "";
+        }
+        glutPostRedisplay();
+        return;
+    }
+
     if (currentState == EditorState::INPUTTING_CREATION_PARAMS) {
         if (key >= '0' && key <= '9' || key == '.' || key == '-') {
             scaleInputBuffer += key;
