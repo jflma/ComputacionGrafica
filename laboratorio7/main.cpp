@@ -27,12 +27,33 @@ public:
     Vector3 rotation;
     Vector3 scale;
     Color color;
+    float rotationMatrix[16];
 
     Object3D(int id, ObjectType type) : id(id), type(type) {
         position = {0.0f, 0.0f, 0.0f};
         rotation = {0.0f, 0.0f, 0.0f};
         scale = {1.0f, 1.0f, 1.0f};
         color = {1.0f, 1.0f, 1.0f};
+        
+        glMatrixMode(GL_MODELVIEW);
+        glPushMatrix();
+        glLoadIdentity();
+        glGetFloatv(GL_MODELVIEW_MATRIX, rotationMatrix);
+        glPopMatrix();
+    }
+
+    void bakeRotation() {
+        if (rotation.x == 0 && rotation.y == 0 && rotation.z == 0) return;
+        glMatrixMode(GL_MODELVIEW);
+        glPushMatrix();
+        glLoadIdentity();
+        glRotatef(rotation.x, 1.0f, 0.0f, 0.0f);
+        glRotatef(rotation.y, 0.0f, 1.0f, 0.0f);
+        glRotatef(rotation.z, 0.0f, 0.0f, 1.0f);
+        glMultMatrixf(rotationMatrix);
+        glGetFloatv(GL_MODELVIEW_MATRIX, rotationMatrix);
+        glPopMatrix();
+        rotation = {0.0f, 0.0f, 0.0f};
     }
 
     void draw(bool isSelected = false) {
@@ -42,6 +63,7 @@ public:
         glRotatef(rotation.x, 1.0f, 0.0f, 0.0f);
         glRotatef(rotation.y, 0.0f, 1.0f, 0.0f);
         glRotatef(rotation.z, 0.0f, 0.0f, 1.0f);
+        glMultMatrixf(rotationMatrix);
         glScalef(scale.x, scale.y, scale.z);
         
         glColor3f(color.r, color.g, color.b);
@@ -108,7 +130,7 @@ float cameraDistance = 20.0f;
 enum class EditorState {
     IDLE,
     INPUTTING_CREATION_PARAMS,
-    SCALING_SELECTED_OBJECT
+    TRANSFORMING_SELECTED_OBJECT
 };
 EditorState currentState = EditorState::IDLE;
 ObjectType pendingObjectType;
@@ -118,13 +140,45 @@ int creationStep = 0;
 Vector3 pendingPos = {0.0f, 0.0f, 0.0f};
 float pendingScale = 1.0f;
 
-enum class EditAxis { ALL, X, Y, Z };
-EditAxis currentEditAxis = EditAxis::ALL;
+enum class EditAxis { X, Y, Z };
+EditAxis currentEditAxis = EditAxis::X;
+enum class TransformMode { TRANSLATE, ROTATE, SCALE };
+TransformMode currentTransformMode = TransformMode::SCALE;
+
 std::string scaleInputBuffer = "";
 bool isTypingScale = false;
-Vector3 initialScale = {1.0f, 1.0f, 1.0f};
+Vector3 initialTransformValue = {1.0f, 1.0f, 1.0f};
 
+Vector3 getMouseToPlaneIntersection(int x, int y, float planeZ) {
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    glTranslatef(0.0f, 0.0f, -cameraDistance);
+    glRotatef(cameraAngleX, 1.0f, 0.0f, 0.0f);
+    glRotatef(cameraAngleY, 0.0f, 1.0f, 0.0f);
 
+    GLint viewport[4];
+    GLdouble modelview[16];
+    GLdouble projection[16];
+    
+    glGetDoublev(GL_MODELVIEW_MATRIX, modelview);
+    glGetDoublev(GL_PROJECTION_MATRIX, projection);
+    glGetIntegerv(GL_VIEWPORT, viewport);
+
+    glPopMatrix();
+
+    GLdouble winX = (double)x;
+    GLdouble winY = (double)viewport[3] - (double)y;
+
+    GLdouble posX1, posY1, posZ1;
+    gluUnProject(winX, winY, 0.0, modelview, projection, viewport, &posX1, &posY1, &posZ1);
+    
+    GLdouble posX2, posY2, posZ2;
+    gluUnProject(winX, winY, 1.0, modelview, projection, viewport, &posX2, &posY2, &posZ2);
+
+    double t = (planeZ - posZ1) / (posZ2 - posZ1);
+    return { (float)(posX1 + t * (posX2 - posX1)), (float)(posY1 + t * (posY2 - posY1)), (float)planeZ };
+}
 
 int pickObject(int x, int y) {
     const int BUFSIZE = 512;
@@ -210,6 +264,19 @@ void drawGizmo() {
     glVertex3f(0.0f, 0.0f, 0.0f);
     glVertex3f(0.0f, 0.0f, 2.0f);
     glEnd();
+
+    glColor3f(1.0f, 0.0f, 0.0f);
+    glRasterPos3f(2.2f, 0.0f, 0.0f);
+    glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, 'X');
+
+    glColor3f(0.0f, 1.0f, 0.0f);
+    glRasterPos3f(0.0f, 2.2f, 0.0f);
+    glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, 'Y');
+
+    glColor3f(0.0f, 0.0f, 1.0f);
+    glRasterPos3f(0.0f, 0.0f, 2.2f);
+    glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, 'Z');
+
     glEnable(GL_LIGHTING);
 }
 
@@ -233,7 +300,7 @@ void drawHUD() {
 
     glDisable(GL_LIGHTING);
     glDisable(GL_DEPTH_TEST);
-    glColor3f(0.0f, 0.0f, 0.0f); // black text
+    glColor3f(0.0f, 0.0f, 0.0f); 
 
     if (currentState == EditorState::INPUTTING_CREATION_PARAMS) {
         std::string typeStr = (pendingObjectType == ObjectType::CUBE) ? "Cubo" :
@@ -258,15 +325,22 @@ void drawHUD() {
         }
         if (obj) {
             renderText(10, 20, "Objeto Seleccionado ID: " + std::to_string(obj->id));
-            std::string axisStr = (currentEditAxis == EditAxis::ALL) ? "Todos" :
-                                  (currentEditAxis == EditAxis::X) ? "X" :
+            std::string modeStr = (currentTransformMode == TransformMode::TRANSLATE) ? "Traslacion" :
+                                  (currentTransformMode == TransformMode::ROTATE) ? "Rotacion" : "Escala";
+            renderText(10, 45, "Modo: " + modeStr + " (M=Mover, R=Rotar, S=Escalar)");
+            std::string axisStr = (currentEditAxis == EditAxis::X) ? "X" :
                                   (currentEditAxis == EditAxis::Y) ? "Y" : "Z";
-            renderText(10, 45, "Eje de edicion (X, Y, Z, T=Todos): " + axisStr);
-            char scaleStr[100];
-            snprintf(scaleStr, sizeof(scaleStr), "Escala actual: X=%.2f, Y=%.2f, Z=%.2f", obj->scale.x, obj->scale.y, obj->scale.z);
-            renderText(10, 70, scaleStr);
-            renderText(10, 95, "Escriba nueva escala y presione ENTER: " + scaleInputBuffer + (isTypingScale ? "_" : ""));
-            renderText(10, 120, "O arrastre el mouse con click izquierdo para escalar.");
+            renderText(10, 70, "Eje de edicion (X, Y, Z): " + axisStr);
+            char valStr[150];
+            if (currentTransformMode == TransformMode::TRANSLATE)
+                snprintf(valStr, sizeof(valStr), "Posicion: X=%.2f, Y=%.2f, Z=%.2f", obj->position.x, obj->position.y, obj->position.z);
+            else if (currentTransformMode == TransformMode::ROTATE)
+                snprintf(valStr, sizeof(valStr), "Rotacion: X=%.2f, Y=%.2f, Z=%.2f", obj->rotation.x, obj->rotation.y, obj->rotation.z);
+            else
+                snprintf(valStr, sizeof(valStr), "Escala: X=%.2f, Y=%.2f, Z=%.2f", obj->scale.x, obj->scale.y, obj->scale.z);
+            renderText(10, 95, valStr);
+            renderText(10, 120, "Escriba nuevo valor y presione ENTER: " + scaleInputBuffer + (isTypingScale ? "_" : ""));
+            renderText(10, 145, "O arrastre el mouse con click izquierdo para modificar.");
         }
     } else {
         renderText(10, 20, "Ningun objeto seleccionado.");
@@ -337,9 +411,9 @@ void keyboard(unsigned char key, int x, int y) {
     if (currentState == EditorState::INPUTTING_CREATION_PARAMS) {
         if (key >= '0' && key <= '9' || key == '.' || key == '-') {
             scaleInputBuffer += key;
-        } else if (key == 8 && scaleInputBuffer.length() > 0) { // Backspace
+        } else if (key == 8 && scaleInputBuffer.length() > 0) {  
             scaleInputBuffer.pop_back();
-        } else if (key == 13) { // Enter
+        } else if (key == 13) { 
             float val = 0.0f;
             bool hasValue = false;
             if (!scaleInputBuffer.empty()) {
@@ -382,29 +456,40 @@ void keyboard(unsigned char key, int x, int y) {
             }
         }
         if (obj) {
-            if (key == 'x' || key == 'X') { currentEditAxis = EditAxis::X; isTypingScale = true; scaleInputBuffer = ""; }
+            if (key == 'm' || key == 'M') { currentTransformMode = TransformMode::TRANSLATE; scaleInputBuffer = ""; isTypingScale = false; }
+            else if (key == 'r' || key == 'R') { currentTransformMode = TransformMode::ROTATE; scaleInputBuffer = ""; isTypingScale = false; }
+            else if (key == 's' || key == 'S') { currentTransformMode = TransformMode::SCALE; scaleInputBuffer = ""; isTypingScale = false; }
+            else if (key == 'x' || key == 'X') { currentEditAxis = EditAxis::X; isTypingScale = true; scaleInputBuffer = ""; }
             else if (key == 'y' || key == 'Y') { currentEditAxis = EditAxis::Y; isTypingScale = true; scaleInputBuffer = ""; }
             else if (key == 'z' || key == 'Z') { currentEditAxis = EditAxis::Z; isTypingScale = true; scaleInputBuffer = ""; }
-            else if (key == 't' || key == 'T') { currentEditAxis = EditAxis::ALL; isTypingScale = true; scaleInputBuffer = ""; }
             else if (key >= '0' && key <= '9' || key == '.' || key == '-') {
                 scaleInputBuffer += key;
                 isTypingScale = true;
             }
-            else if (key == 8 && scaleInputBuffer.length() > 0) { // Backspace
+            else if (key == 8 && scaleInputBuffer.length() > 0) { 
                 scaleInputBuffer.pop_back();
             }
-            else if (key == 13) { // Enter
+            else if (key == 13) { 
                 if (!scaleInputBuffer.empty()) {
                     try {
                         float val = std::stof(scaleInputBuffer);
-                        if (currentEditAxis == EditAxis::ALL) {
-                            obj->scale = {val, val, val};
-                        } else if (currentEditAxis == EditAxis::X) {
-                            obj->scale.x = val;
+                        Vector3* targetVec = nullptr;
+                        if (currentTransformMode == TransformMode::TRANSLATE) targetVec = &obj->position;
+                        else if (currentTransformMode == TransformMode::ROTATE) targetVec = &obj->rotation;
+                        else targetVec = &obj->scale;
+
+                        bool isAdditive = (currentTransformMode == TransformMode::ROTATE);
+
+                        if (currentEditAxis == EditAxis::X) {
+                            if (isAdditive) targetVec->x += val; else targetVec->x = val;
                         } else if (currentEditAxis == EditAxis::Y) {
-                            obj->scale.y = val;
+                            if (isAdditive) targetVec->y += val; else targetVec->y = val;
                         } else if (currentEditAxis == EditAxis::Z) {
-                            obj->scale.z = val;
+                            if (isAdditive) targetVec->z += val; else targetVec->z = val;
+                        }
+                        
+                        if (currentTransformMode == TransformMode::ROTATE) {
+                            obj->bakeRotation();
                         }
                     } catch (...) {}
                     scaleInputBuffer = "";
@@ -434,19 +519,29 @@ void mouse(int button, int state, int x, int y) {
                 scene.selectedObjectId = pickedId;
                 if (pickedId != -1) {
                     std::cout << "Objeto seleccionado ID: " << pickedId << "\n";
-                    currentState = EditorState::SCALING_SELECTED_OBJECT;
+                    currentState = EditorState::TRANSFORMING_SELECTED_OBJECT;
                     startMouseX = x;
                     startMouseY = y;
                     for (auto& o : scene.objects) {
                         if (o.id == pickedId) {
-                            initialScale = o.scale;
+                            if (currentTransformMode == TransformMode::TRANSLATE) initialTransformValue = o.position;
+                            else if (currentTransformMode == TransformMode::ROTATE) initialTransformValue = o.rotation;
+                            else initialTransformValue = o.scale;
                             break;
                         }
                     }
                 }
             }
         } else if (state == GLUT_UP) {
-            if (currentState == EditorState::SCALING_SELECTED_OBJECT) {
+            if (currentState == EditorState::TRANSFORMING_SELECTED_OBJECT) {
+                if (scene.selectedObjectId != -1 && currentTransformMode == TransformMode::ROTATE) {
+                    for (auto& o : scene.objects) {
+                        if (o.id == scene.selectedObjectId) {
+                            o.bakeRotation();
+                            break;
+                        }
+                    }
+                }
                 currentState = EditorState::IDLE;
             }
         }
@@ -455,7 +550,7 @@ void mouse(int button, int state, int x, int y) {
 }
 
 void motion(int x, int y) {
-    if (currentState == EditorState::SCALING_SELECTED_OBJECT) {
+    if (currentState == EditorState::TRANSFORMING_SELECTED_OBJECT) {
         if (scene.selectedObjectId != -1) {
             Object3D* obj = nullptr;
             for (auto& o : scene.objects) {
@@ -468,23 +563,56 @@ void motion(int x, int y) {
                 float dx = (float)(x - startMouseX);
                 float dy = (float)(y - startMouseY);
                 
-                float scaleDelta = (dx - dy) * 0.01f;
-                float newScaleX = initialScale.x;
-                float newScaleY = initialScale.y;
-                float newScaleZ = initialScale.z;
-                
-                if (currentEditAxis == EditAxis::ALL) {
-                    newScaleX = std::max(0.01f, initialScale.x + scaleDelta);
-                    newScaleY = std::max(0.01f, initialScale.y + scaleDelta);
-                    newScaleZ = std::max(0.01f, initialScale.z + scaleDelta);
-                } else if (currentEditAxis == EditAxis::X) {
-                    newScaleX = std::max(0.01f, initialScale.x + scaleDelta);
-                } else if (currentEditAxis == EditAxis::Y) {
-                    newScaleY = std::max(0.01f, initialScale.y + scaleDelta);
-                } else if (currentEditAxis == EditAxis::Z) {
-                    newScaleZ = std::max(0.01f, initialScale.z + scaleDelta);
+                if (currentTransformMode == TransformMode::TRANSLATE) {
+                    Vector3 worldPos = getMouseToPlaneIntersection(x, y, initialTransformValue.z);
+                    float newX = initialTransformValue.x;
+                    float newY = initialTransformValue.y;
+                    float newZ = initialTransformValue.z;
+                    
+                    if (currentEditAxis == EditAxis::X) {
+                        newX = worldPos.x;
+                    } else if (currentEditAxis == EditAxis::Y) {
+                        newY = worldPos.y;
+                    }
+                    
+                    // Si es el eje Z, movemos basado en el delta vertical del mouse
+                    if (currentEditAxis == EditAxis::Z) {
+                        newZ += -dy * 0.05f;
+                    }
+                    
+                    obj->position = {newX, newY, newZ};
+                } else {
+                    float delta = 0.0f;
+                    Vector3* targetVec = nullptr;
+                    
+                    if (currentTransformMode == TransformMode::ROTATE) {
+                        delta = (dx - dy) * 1.0f;
+                        targetVec = &obj->rotation;
+                    } else {
+                        delta = (dx - dy) * 0.01f;
+                        targetVec = &obj->scale;
+                    }
+
+                    float newX = initialTransformValue.x;
+                    float newY = initialTransformValue.y;
+                    float newZ = initialTransformValue.z;
+
+                    if (currentEditAxis == EditAxis::X) {
+                        newX += delta;
+                    } else if (currentEditAxis == EditAxis::Y) {
+                        newY += delta;
+                    } else if (currentEditAxis == EditAxis::Z) {
+                        newZ += delta;
+                    }
+
+                    if (currentTransformMode == TransformMode::SCALE) {
+                        newX = std::max(0.01f, newX);
+                        newY = std::max(0.01f, newY);
+                        newZ = std::max(0.01f, newZ);
+                    }
+
+                    *targetVec = {newX, newY, newZ};
                 }
-                obj->scale = {newScaleX, newScaleY, newScaleZ};
             }
         }
     }
