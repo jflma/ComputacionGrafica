@@ -4,123 +4,9 @@
 #include <string>
 #include <cmath>
 
-enum class ObjectType {
-    CUBE,
-    SPHERE,
-    TORUS,
-    TEAPOT
-};
-
-struct Vector3 {
-    float x, y, z;
-};
-
-struct Color {
-    float r, g, b;
-};
-
-class Object3D {
-public:
-    int id;
-    ObjectType type;
-    Vector3 position;
-    Vector3 rotation;
-    Vector3 scale;
-    Color color;
-    float rotationMatrix[16];
-
-    Object3D(int id, ObjectType type) : id(id), type(type) {
-        position = {0.0f, 0.0f, 0.0f};
-        rotation = {0.0f, 0.0f, 0.0f};
-        scale = {1.0f, 1.0f, 1.0f};
-        color = {1.0f, 1.0f, 1.0f};
-        
-        glMatrixMode(GL_MODELVIEW);
-        glPushMatrix();
-        glLoadIdentity();
-        glGetFloatv(GL_MODELVIEW_MATRIX, rotationMatrix);
-        glPopMatrix();
-    }
-
-    void bakeRotation() {
-        if (rotation.x == 0 && rotation.y == 0 && rotation.z == 0) return;
-        glMatrixMode(GL_MODELVIEW);
-        glPushMatrix();
-        glLoadIdentity();
-        glRotatef(rotation.x, 1.0f, 0.0f, 0.0f);
-        glRotatef(rotation.y, 0.0f, 1.0f, 0.0f);
-        glRotatef(rotation.z, 0.0f, 0.0f, 1.0f);
-        glMultMatrixf(rotationMatrix);
-        glGetFloatv(GL_MODELVIEW_MATRIX, rotationMatrix);
-        glPopMatrix();
-        rotation = {0.0f, 0.0f, 0.0f};
-    }
-
-    void draw(bool isSelected = false) {
-        glPushMatrix();
-        
-        glTranslatef(position.x, position.y, position.z);
-        glRotatef(rotation.x, 1.0f, 0.0f, 0.0f);
-        glRotatef(rotation.y, 0.0f, 1.0f, 0.0f);
-        glRotatef(rotation.z, 0.0f, 0.0f, 1.0f);
-        glMultMatrixf(rotationMatrix);
-        glScalef(scale.x, scale.y, scale.z);
-        
-        glColor3f(color.r, color.g, color.b);
-
-        auto drawShape = [this]() {
-            switch (type) {
-                case ObjectType::CUBE: glutSolidCube(1.0); break;
-                case ObjectType::SPHERE: glutSolidSphere(0.6, 30, 30); break;
-                case ObjectType::TORUS: glutSolidTorus(0.2, 0.6, 30, 30); break;
-                case ObjectType::TEAPOT: glutSolidTeapot(0.6); break;
-            }
-        };
-
-        drawShape();
-
-        if (isSelected) {
-            glDisable(GL_LIGHTING);
-            glColor3f(1.0f, 1.0f, 0.0f);
-            glLineWidth(3.0f);
-            switch (type) {
-                case ObjectType::CUBE: glutWireCube(1.02); break;
-                case ObjectType::SPHERE: glutWireSphere(0.62, 15, 15); break;
-                case ObjectType::TORUS: glutWireTorus(0.2, 0.62, 15, 15); break;
-                case ObjectType::TEAPOT: glutWireTeapot(0.62); break;
-            }
-            glEnable(GL_LIGHTING);
-            glLineWidth(1.0f);
-        }
-        
-        glPopMatrix();
-    }
-};
-
-class SceneManager {
-public:
-    std::vector<Object3D> objects;
-    int nextId = 1;
-    int selectedObjectId = -1;
-
-    void addObject(ObjectType type) {
-        Object3D newObj(nextId++, type);
-        
-        if(type == ObjectType::CUBE) newObj.color = {0.8f, 0.2f, 0.2f};
-        else if(type == ObjectType::SPHERE) newObj.color = {0.2f, 0.8f, 0.2f};
-        else if(type == ObjectType::TORUS) newObj.color = {0.2f, 0.2f, 0.8f};
-        else if(type == ObjectType::TEAPOT) newObj.color = {0.8f, 0.8f, 0.2f};
-        
-        objects.push_back(newObj);
-        std::cout << "Objeto agregado - ID: " << newObj.id << "\n";
-    }
-
-    void drawAll() {
-        for (auto& obj : objects) {
-            obj.draw(obj.id == selectedObjectId);
-        }
-    }
-};
+#include "Types.h"
+#include "Object3D.h"
+#include "SceneManager.h"
 
 SceneManager scene;
 float cameraAngleX = 20.0f;
@@ -152,7 +38,9 @@ enum class EditorState {
     IDLE,
     INPUTTING_CREATION_PARAMS,
     TRANSFORMING_SELECTED_OBJECT,
-    INPUTTING_PERSPECTIVE_PARAMS
+    INPUTTING_PERSPECTIVE_PARAMS,
+    INPUTTING_SAVE_FILENAME,
+    INPUTTING_LOAD_FILENAME
 };
 EditorState currentState = EditorState::IDLE;
 ObjectType pendingObjectType;
@@ -172,6 +60,7 @@ enum class TransformMode { TRANSLATE, ROTATE, SCALE };
 TransformMode currentTransformMode = TransformMode::SCALE;
 
 std::string scaleInputBuffer = "";
+std::string fileInputBuffer = "";
 bool isTypingScale = false;
 Vector3 initialTransformValue = {1.0f, 1.0f, 1.0f};
 
@@ -333,6 +222,12 @@ void drawHUD() {
         else if (perspectiveStep == 2) prompt = "Plano Lejano (Far, ej. 100): ";
         
         renderText(10, 45, prompt + scaleInputBuffer + "_");
+    } else if (currentState == EditorState::INPUTTING_SAVE_FILENAME) {
+        renderText(10, 20, "Guardar Escena");
+        renderText(10, 45, "Ingrese nombre de archivo a crear: " + fileInputBuffer + "_");
+    } else if (currentState == EditorState::INPUTTING_LOAD_FILENAME) {
+        renderText(10, 20, "Cargar Escena");
+        renderText(10, 45, "Ingrese nombre de archivo a cargar: " + fileInputBuffer + "_");
     } else if (currentState == EditorState::INPUTTING_CREATION_PARAMS) {
         std::string typeStr = (pendingObjectType == ObjectType::CUBE) ? "Cubo" :
                               (pendingObjectType == ObjectType::SPHERE) ? "Esfera" :
@@ -418,6 +313,8 @@ void menuCallback(int option) {
         case 3: pendingObjectType = ObjectType::TORUS; currentState = EditorState::INPUTTING_CREATION_PARAMS; break;
         case 4: pendingObjectType = ObjectType::TEAPOT; currentState = EditorState::INPUTTING_CREATION_PARAMS; break;
         case 6: currentState = EditorState::INPUTTING_PERSPECTIVE_PARAMS; break;
+        case 7: currentState = EditorState::INPUTTING_SAVE_FILENAME; fileInputBuffer = "escena"; break;
+        case 8: currentState = EditorState::INPUTTING_LOAD_FILENAME; fileInputBuffer = "escena"; break;
         case 5: exit(0); break;
     }
     if (option >= 1 && option <= 4) {
@@ -437,6 +334,8 @@ void createMenu() {
     glutAddMenuEntry("Agregar Toro", 3);
     glutAddMenuEntry("Agregar Tetera", 4);
     glutAddMenuEntry("Modificar Perspectiva", 6);
+    glutAddMenuEntry("Guardar Escena", 7);
+    glutAddMenuEntry("Cargar Escena", 8);
     glutAddMenuEntry("Salir", 5);
     glutAttachMenu(GLUT_RIGHT_BUTTON);
 }
@@ -444,6 +343,26 @@ void createMenu() {
 void reshape(int w, int h); 
 
 void keyboard(unsigned char key, int x, int y) {
+    if (currentState == EditorState::INPUTTING_SAVE_FILENAME || currentState == EditorState::INPUTTING_LOAD_FILENAME) {
+        if (key >= 32 && key <= 126) {
+            fileInputBuffer += key;
+        } else if (key == 8 && fileInputBuffer.length() > 0) {  
+            fileInputBuffer.pop_back();
+        } else if (key == 13) { 
+            if (!fileInputBuffer.empty()) {
+                std::string fullFileName = fileInputBuffer + ".txt";
+                if (currentState == EditorState::INPUTTING_SAVE_FILENAME) {
+                    scene.saveScene(fullFileName);
+                } else {
+                    scene.loadScene(fullFileName);
+                }
+                currentState = EditorState::IDLE;
+            }
+        }
+        glutPostRedisplay();
+        return;
+    }
+
     if (currentState == EditorState::INPUTTING_PERSPECTIVE_PARAMS) {
         if (key >= '0' && key <= '9' || key == '.' || key == '-') {
             scaleInputBuffer += key;
