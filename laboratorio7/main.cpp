@@ -103,17 +103,20 @@ public:
 SceneManager scene;
 float cameraAngleX = 20.0f;
 float cameraAngleY = -30.0f;
-float cameraDistance = 10.0f;
+float cameraDistance = 20.0f;
 
 enum class EditorState {
     IDLE,
-    WAITING_FOR_CENTER,
-    SCALING_NEW_OBJECT,
+    INPUTTING_CREATION_PARAMS,
     SCALING_SELECTED_OBJECT
 };
 EditorState currentState = EditorState::IDLE;
 ObjectType pendingObjectType;
 int startMouseX = 0, startMouseY = 0;
+
+int creationStep = 0;
+Vector3 pendingPos = {0.0f, 0.0f, 0.0f};
+float pendingScale = 1.0f;
 
 enum class EditAxis { ALL, X, Y, Z };
 EditAxis currentEditAxis = EditAxis::ALL;
@@ -121,36 +124,7 @@ std::string scaleInputBuffer = "";
 bool isTypingScale = false;
 Vector3 initialScale = {1.0f, 1.0f, 1.0f};
 
-Vector3 getMouseToPlaneIntersection(int x, int y) {
-    glMatrixMode(GL_MODELVIEW);
-    glPushMatrix();
-    glLoadIdentity();
-    glTranslatef(0.0f, 0.0f, -cameraDistance);
-    glRotatef(cameraAngleX, 1.0f, 0.0f, 0.0f);
-    glRotatef(cameraAngleY, 0.0f, 1.0f, 0.0f);
 
-    GLint viewport[4];
-    GLdouble modelview[16];
-    GLdouble projection[16];
-    
-    glGetDoublev(GL_MODELVIEW_MATRIX, modelview);
-    glGetDoublev(GL_PROJECTION_MATRIX, projection);
-    glGetIntegerv(GL_VIEWPORT, viewport);
-
-    glPopMatrix();
-
-    GLdouble winX = (double)x;
-    GLdouble winY = (double)viewport[3] - (double)y;
-
-    GLdouble posX1, posY1, posZ1;
-    gluUnProject(winX, winY, 0.0, modelview, projection, viewport, &posX1, &posY1, &posZ1);
-    
-    GLdouble posX2, posY2, posZ2;
-    gluUnProject(winX, winY, 1.0, modelview, projection, viewport, &posX2, &posY2, &posZ2);
-
-    double t = -posZ1 / (posZ2 - posZ1);
-    return { (float)(posX1 + t * (posX2 - posX1)), (float)(posY1 + t * (posY2 - posY1)), 0.0f };
-}
 
 int pickObject(int x, int y) {
     const int BUFSIZE = 512;
@@ -261,7 +235,20 @@ void drawHUD() {
     glDisable(GL_DEPTH_TEST);
     glColor3f(0.0f, 0.0f, 0.0f); // black text
 
-    if (scene.selectedObjectId != -1) {
+    if (currentState == EditorState::INPUTTING_CREATION_PARAMS) {
+        std::string typeStr = (pendingObjectType == ObjectType::CUBE) ? "Cubo" :
+                              (pendingObjectType == ObjectType::SPHERE) ? "Esfera" :
+                              (pendingObjectType == ObjectType::TORUS) ? "Toro" : "Tetera";
+        renderText(10, 20, "Creando nuevo objeto: " + typeStr);
+        
+        std::string prompt;
+        if (creationStep == 0) prompt = "Posicion X (o Enter para defecto 0): ";
+        else if (creationStep == 1) prompt = "Posicion Y (o Enter para defecto 0): ";
+        else if (creationStep == 2) prompt = "Posicion Z (o Enter para defecto 0): ";
+        else if (creationStep == 3) prompt = "Escala (o Enter para defecto 1): ";
+        
+        renderText(10, 45, prompt + scaleInputBuffer + "_");
+    } else if (scene.selectedObjectId != -1) {
         Object3D* obj = nullptr;
         for (auto& o : scene.objects) {
             if (o.id == scene.selectedObjectId) {
@@ -323,14 +310,15 @@ void reshape(int w, int h) {
 
 void menuCallback(int option) {
     switch (option) {
-        case 1: pendingObjectType = ObjectType::CUBE; currentState = EditorState::WAITING_FOR_CENTER; break;
-        case 2: pendingObjectType = ObjectType::SPHERE; currentState = EditorState::WAITING_FOR_CENTER; break;
-        case 3: pendingObjectType = ObjectType::TORUS; currentState = EditorState::WAITING_FOR_CENTER; break;
-        case 4: pendingObjectType = ObjectType::TEAPOT; currentState = EditorState::WAITING_FOR_CENTER; break;
+        case 1: pendingObjectType = ObjectType::CUBE; currentState = EditorState::INPUTTING_CREATION_PARAMS; break;
+        case 2: pendingObjectType = ObjectType::SPHERE; currentState = EditorState::INPUTTING_CREATION_PARAMS; break;
+        case 3: pendingObjectType = ObjectType::TORUS; currentState = EditorState::INPUTTING_CREATION_PARAMS; break;
+        case 4: pendingObjectType = ObjectType::TEAPOT; currentState = EditorState::INPUTTING_CREATION_PARAMS; break;
         case 5: exit(0); break;
     }
     if (option >= 1 && option <= 4) {
-        std::cout << "Haz click en la ventana para establecer el centro y arrastra para escalar.\n";
+        creationStep = 0;
+        scaleInputBuffer = "";
     }
     glutPostRedisplay();
 }
@@ -346,6 +334,45 @@ void createMenu() {
 }
 
 void keyboard(unsigned char key, int x, int y) {
+    if (currentState == EditorState::INPUTTING_CREATION_PARAMS) {
+        if (key >= '0' && key <= '9' || key == '.' || key == '-') {
+            scaleInputBuffer += key;
+        } else if (key == 8 && scaleInputBuffer.length() > 0) { // Backspace
+            scaleInputBuffer.pop_back();
+        } else if (key == 13) { // Enter
+            float val = 0.0f;
+            bool hasValue = false;
+            if (!scaleInputBuffer.empty()) {
+                try {
+                    val = std::stof(scaleInputBuffer);
+                    hasValue = true;
+                } catch (...) {}
+            }
+            
+            if (creationStep == 0) {
+                pendingPos.x = hasValue ? val : 0.0f;
+                creationStep++;
+            } else if (creationStep == 1) {
+                pendingPos.y = hasValue ? val : 0.0f;
+                creationStep++;
+            } else if (creationStep == 2) {
+                pendingPos.z = hasValue ? val : 0.0f;
+                creationStep++;
+            } else if (creationStep == 3) {
+                pendingScale = hasValue ? val : 1.0f;
+                scene.addObject(pendingObjectType);
+                Object3D& newObj = scene.objects.back();
+                newObj.position = pendingPos;
+                newObj.scale = {pendingScale, pendingScale, pendingScale};
+                scene.selectedObjectId = newObj.id;
+                currentState = EditorState::IDLE;
+            }
+            scaleInputBuffer = "";
+        }
+        glutPostRedisplay();
+        return;
+    }
+
     if (scene.selectedObjectId != -1) {
         Object3D* obj = nullptr;
         for (auto& o : scene.objects) {
@@ -402,20 +429,7 @@ void specialKeys(int key, int x, int y) {
 void mouse(int button, int state, int x, int y) {
     if (button == GLUT_LEFT_BUTTON) {
         if (state == GLUT_DOWN) {
-            if (currentState == EditorState::WAITING_FOR_CENTER) {
-                scene.addObject(pendingObjectType);
-                Object3D& newObj = scene.objects.back();
-                
-                Vector3 pos = getMouseToPlaneIntersection(x, y);
-                newObj.position = pos;
-                newObj.scale = {0.1f, 0.1f, 0.1f};
-                
-                scene.selectedObjectId = newObj.id;
-                
-                currentState = EditorState::SCALING_NEW_OBJECT;
-                startMouseX = x;
-                startMouseY = y;
-            } else if (currentState == EditorState::IDLE) {
+            if (currentState == EditorState::IDLE) {
                 int pickedId = pickObject(x, y);
                 scene.selectedObjectId = pickedId;
                 if (pickedId != -1) {
@@ -432,7 +446,7 @@ void mouse(int button, int state, int x, int y) {
                 }
             }
         } else if (state == GLUT_UP) {
-            if (currentState == EditorState::SCALING_NEW_OBJECT || currentState == EditorState::SCALING_SELECTED_OBJECT) {
+            if (currentState == EditorState::SCALING_SELECTED_OBJECT) {
                 currentState = EditorState::IDLE;
             }
         }
@@ -441,7 +455,7 @@ void mouse(int button, int state, int x, int y) {
 }
 
 void motion(int x, int y) {
-    if (currentState == EditorState::SCALING_NEW_OBJECT || currentState == EditorState::SCALING_SELECTED_OBJECT) {
+    if (currentState == EditorState::SCALING_SELECTED_OBJECT) {
         if (scene.selectedObjectId != -1) {
             Object3D* obj = nullptr;
             for (auto& o : scene.objects) {
@@ -454,28 +468,23 @@ void motion(int x, int y) {
                 float dx = (float)(x - startMouseX);
                 float dy = (float)(y - startMouseY);
                 
-                if (currentState == EditorState::SCALING_NEW_OBJECT) {
-                    float scaleFactor = 0.1f + (sqrt(dx*dx + dy*dy) * 0.01f);
-                    obj->scale = {scaleFactor, scaleFactor, scaleFactor};
-                } else {
-                    float scaleDelta = (dx - dy) * 0.01f;
-                    float newScaleX = initialScale.x;
-                    float newScaleY = initialScale.y;
-                    float newScaleZ = initialScale.z;
-                    
-                    if (currentEditAxis == EditAxis::ALL) {
-                        newScaleX = std::max(0.01f, initialScale.x + scaleDelta);
-                        newScaleY = std::max(0.01f, initialScale.y + scaleDelta);
-                        newScaleZ = std::max(0.01f, initialScale.z + scaleDelta);
-                    } else if (currentEditAxis == EditAxis::X) {
-                        newScaleX = std::max(0.01f, initialScale.x + scaleDelta);
-                    } else if (currentEditAxis == EditAxis::Y) {
-                        newScaleY = std::max(0.01f, initialScale.y + scaleDelta);
-                    } else if (currentEditAxis == EditAxis::Z) {
-                        newScaleZ = std::max(0.01f, initialScale.z + scaleDelta);
-                    }
-                    obj->scale = {newScaleX, newScaleY, newScaleZ};
+                float scaleDelta = (dx - dy) * 0.01f;
+                float newScaleX = initialScale.x;
+                float newScaleY = initialScale.y;
+                float newScaleZ = initialScale.z;
+                
+                if (currentEditAxis == EditAxis::ALL) {
+                    newScaleX = std::max(0.01f, initialScale.x + scaleDelta);
+                    newScaleY = std::max(0.01f, initialScale.y + scaleDelta);
+                    newScaleZ = std::max(0.01f, initialScale.z + scaleDelta);
+                } else if (currentEditAxis == EditAxis::X) {
+                    newScaleX = std::max(0.01f, initialScale.x + scaleDelta);
+                } else if (currentEditAxis == EditAxis::Y) {
+                    newScaleY = std::max(0.01f, initialScale.y + scaleDelta);
+                } else if (currentEditAxis == EditAxis::Z) {
+                    newScaleZ = std::max(0.01f, initialScale.z + scaleDelta);
                 }
+                obj->scale = {newScaleX, newScaleY, newScaleZ};
             }
         }
     }
