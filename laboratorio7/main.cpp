@@ -126,6 +126,24 @@ SceneManager scene;
 float cameraAngleX = 20.0f;
 float cameraAngleY = -30.0f;
 float cameraDistance = 20.0f;
+Vector3 cameraTarget = {0.0f, 0.0f, 0.0f};
+
+void applyCamera() {
+    float radX = cameraAngleX * M_PI / 180.0f;
+    float radY = cameraAngleY * M_PI / 180.0f;
+    
+    float camX = cameraTarget.x - cameraDistance * cos(radX) * sin(radY);
+    float camY = cameraTarget.y + cameraDistance * sin(radX);
+    float camZ = cameraTarget.z + cameraDistance * cos(radX) * cos(radY);
+
+    float upX = sin(radX) * sin(radY);
+    float upY = cos(radX);
+    float upZ = -sin(radX) * cos(radY);
+
+    gluLookAt(camX, camY, camZ,
+              cameraTarget.x, cameraTarget.y, cameraTarget.z,
+              upX, upY, upZ);
+}
 
 enum class EditorState {
     IDLE,
@@ -153,9 +171,7 @@ Vector3 getMouseToPlaneIntersection(int x, int y, float planeZ) {
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
     glLoadIdentity();
-    glTranslatef(0.0f, 0.0f, -cameraDistance);
-    glRotatef(cameraAngleX, 1.0f, 0.0f, 0.0f);
-    glRotatef(cameraAngleY, 0.0f, 1.0f, 0.0f);
+    applyCamera();
 
     GLint viewport[4];
     GLdouble modelview[16];
@@ -203,9 +219,7 @@ int pickObject(int x, int y) {
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
     glLoadIdentity();
-    glTranslatef(0.0f, 0.0f, -cameraDistance);
-    glRotatef(cameraAngleX, 1.0f, 0.0f, 0.0f);
-    glRotatef(cameraAngleY, 0.0f, 1.0f, 0.0f);
+    applyCamera();
 
     for (auto& obj : scene.objects) {
         glLoadName(obj.id);
@@ -358,9 +372,7 @@ void display() {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glLoadIdentity();
 
-    glTranslatef(0.0f, 0.0f, -cameraDistance);
-    glRotatef(cameraAngleX, 1.0f, 0.0f, 0.0f);
-    glRotatef(cameraAngleY, 0.0f, 1.0f, 0.0f);
+    applyCamera();
 
     drawGizmo();
 
@@ -502,11 +514,26 @@ void keyboard(unsigned char key, int x, int y) {
 }
 
 void specialKeys(int key, int x, int y) {
-    switch (key) {
-        case GLUT_KEY_UP: cameraAngleX -= 5.0f; break;
-        case GLUT_KEY_DOWN: cameraAngleX += 5.0f; break;
-        case GLUT_KEY_LEFT: cameraAngleY -= 5.0f; break;
-        case GLUT_KEY_RIGHT: cameraAngleY += 5.0f; break;
+    int mod = glutGetModifiers();
+    if (mod == GLUT_ACTIVE_SHIFT) {
+        switch (key) {
+            case GLUT_KEY_UP: cameraTarget.y += 0.5f; break; 
+            case GLUT_KEY_DOWN: cameraTarget.y -= 0.5f; break; 
+            case GLUT_KEY_LEFT: cameraTarget.x -= 0.5f; break; 
+            case GLUT_KEY_RIGHT: cameraTarget.x += 0.5f; break; 
+        }
+    } else if (mod == GLUT_ACTIVE_CTRL) {
+        switch (key) {
+            case GLUT_KEY_UP: cameraTarget.z -= 0.5f; break;
+            case GLUT_KEY_DOWN: cameraTarget.z += 0.5f; break; 
+        }
+    } else {
+        switch (key) {
+            case GLUT_KEY_UP: cameraAngleX -= 5.0f; break;
+            case GLUT_KEY_DOWN: cameraAngleX += 5.0f; break;
+            case GLUT_KEY_LEFT: cameraAngleY -= 5.0f; break;
+            case GLUT_KEY_RIGHT: cameraAngleY += 5.0f; break;
+        }
     }
     glutPostRedisplay();
 }
@@ -549,6 +576,15 @@ void mouse(int button, int state, int x, int y) {
     glutPostRedisplay();
 }
 
+void mouseWheel(int wheel, int direction, int x, int y) {
+    if (direction > 0) {
+        cameraDistance = std::max(1.0f, cameraDistance - 1.0f); 
+    } else {
+        cameraDistance += 1.0f;
+    }
+    glutPostRedisplay();
+}
+
 void motion(int x, int y) {
     if (currentState == EditorState::TRANSFORMING_SELECTED_OBJECT) {
         if (scene.selectedObjectId != -1) {
@@ -575,7 +611,6 @@ void motion(int x, int y) {
                         newY = worldPos.y;
                     }
                     
-                    // Si es el eje Z, movemos basado en el delta vertical del mouse
                     if (currentEditAxis == EditAxis::Z) {
                         newZ += -dy * 0.05f;
                     }
@@ -634,10 +669,15 @@ int main(int argc, char** argv) {
     glutSpecialFunc(specialKeys);
     glutMouseFunc(mouse);
     glutMotionFunc(motion);
+    glutMouseWheelFunc(mouseWheel);
 
     std::cout << "EDITOR 3D \n";
     std::cout << "Click Derecho: Abrir menu para agregar objetos.\n";
-    std::cout << "Flechas: Rotar camara.\n";
+    std::cout << "Camara Libre (gluLookAt):\n";
+    std::cout << "- Flechas: Rotar camara.\n";
+    std::cout << "- SHIFT + Flechas: Movimiento Lateral y Vertical.\n";
+    std::cout << "- CTRL + Flechas (Arriba/Abajo): Movimiento Frontal (Avanzar/Retroceder).\n";
+    std::cout << "- Rueda del Mouse: Zoom.\n";
 
     glutMainLoop();
     return 0;
