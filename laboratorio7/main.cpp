@@ -54,14 +54,15 @@ float pendingScale = 1.0f;
 bool isRotatingCamera = false;
 int lastCamMouseX = 0, lastCamMouseY = 0;
 
-enum class EditAxis { X, Y, Z };
-EditAxis currentEditAxis = EditAxis::X;
+enum class EditAxis { X, Y, Z, ALL };
+EditAxis currentEditAxis = EditAxis::ALL;
 enum class TransformMode { TRANSLATE, ROTATE, SCALE };
 TransformMode currentTransformMode = TransformMode::SCALE;
 
 std::string scaleInputBuffer = "";
 std::string fileInputBuffer = "";
 bool isTypingScale = false;
+bool isWireframe = false;
 Vector3 initialTransformValue = {1.0f, 1.0f, 1.0f};
 
 Vector3 getMouseToPlaneIntersection(int x, int y, float planeZ) {
@@ -255,8 +256,9 @@ void drawHUD() {
                                   (currentTransformMode == TransformMode::ROTATE) ? "Rotacion" : "Escala";
             renderText(10, 45, "Modo: " + modeStr + " (M=Mover, R=Rotar, S=Escalar)");
             std::string axisStr = (currentEditAxis == EditAxis::X) ? "X" :
-                                  (currentEditAxis == EditAxis::Y) ? "Y" : "Z";
-            renderText(10, 70, "Eje de edicion (X, Y, Z): " + axisStr);
+                                  (currentEditAxis == EditAxis::Y) ? "Y" : 
+                                  (currentEditAxis == EditAxis::Z) ? "Z" : "Todos (XYZ)";
+            renderText(10, 70, "Eje de edicion (X, Y, Z" + std::string(currentTransformMode == TransformMode::SCALE ? ", T=Todos" : "") + "): " + axisStr);
             char valStr[150];
             if (currentTransformMode == TransformMode::TRANSLATE)
                 snprintf(valStr, sizeof(valStr), "Posicion: X=%.2f, Y=%.2f, Z=%.2f", obj->position.x, obj->position.y, obj->position.z);
@@ -288,8 +290,15 @@ void display() {
 
     drawGizmo();
 
+    if (isWireframe) {
+        glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    } else {
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    }
+
     scene.drawAll();
     
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); 
     drawHUD();
 
     glutSwapBuffers();
@@ -315,6 +324,9 @@ void menuCallback(int option) {
         case 6: currentState = EditorState::INPUTTING_PERSPECTIVE_PARAMS; break;
         case 7: currentState = EditorState::INPUTTING_SAVE_FILENAME; fileInputBuffer = "escena"; break;
         case 8: currentState = EditorState::INPUTTING_LOAD_FILENAME; fileInputBuffer = "escena"; break;
+        case 9: isWireframe = !isWireframe; break;
+        case 10: scene.duplicateSelectedObject(); break;
+        case 11: scene.deleteSelectedObject(); break;
         case 5: exit(0); break;
     }
     if (option >= 1 && option <= 4) {
@@ -336,6 +348,10 @@ void createMenu() {
     glutAddMenuEntry("Modificar Perspectiva", 6);
     glutAddMenuEntry("Guardar Escena", 7);
     glutAddMenuEntry("Cargar Escena", 8);
+    glutAddMenuEntry("----------------------", -1);
+    glutAddMenuEntry("Modo Wireframe / Solido", 9);
+    glutAddMenuEntry("Duplicar Objeto Sel. (Shift+D)", 10);
+    glutAddMenuEntry("Eliminar Objeto Sel. (Supr)", 11);
     glutAddMenuEntry("Salir", 5);
     glutAttachMenu(GLUT_RIGHT_BUTTON);
 }
@@ -447,12 +463,15 @@ void keyboard(unsigned char key, int x, int y) {
             }
         }
         if (obj) {
-            if (key == 'm' || key == 'M') { currentTransformMode = TransformMode::TRANSLATE; scaleInputBuffer = ""; isTypingScale = false; }
-            else if (key == 'r' || key == 'R') { currentTransformMode = TransformMode::ROTATE; scaleInputBuffer = ""; isTypingScale = false; }
-            else if (key == 's' || key == 'S') { currentTransformMode = TransformMode::SCALE; scaleInputBuffer = ""; isTypingScale = false; }
+            if (key == 'm' || key == 'M') { currentTransformMode = TransformMode::TRANSLATE; if (currentEditAxis == EditAxis::ALL) currentEditAxis = EditAxis::X; scaleInputBuffer = ""; isTypingScale = false; }
+            else if (key == 'r' || key == 'R') { currentTransformMode = TransformMode::ROTATE; if (currentEditAxis == EditAxis::ALL) currentEditAxis = EditAxis::X; scaleInputBuffer = ""; isTypingScale = false; }
+            else if (key == 's' || key == 'S') { currentTransformMode = TransformMode::SCALE; currentEditAxis = EditAxis::ALL; scaleInputBuffer = ""; isTypingScale = false; }
             else if (key == 'x' || key == 'X') { currentEditAxis = EditAxis::X; isTypingScale = true; scaleInputBuffer = ""; }
             else if (key == 'y' || key == 'Y') { currentEditAxis = EditAxis::Y; isTypingScale = true; scaleInputBuffer = ""; }
             else if (key == 'z' || key == 'Z') { currentEditAxis = EditAxis::Z; isTypingScale = true; scaleInputBuffer = ""; }
+            else if (key == 't' || key == 'T') { if (currentTransformMode == TransformMode::SCALE) { currentEditAxis = EditAxis::ALL; isTypingScale = true; scaleInputBuffer = ""; } }
+            else if (key == 'D') { scene.duplicateSelectedObject(); } 
+            else if (key == 127) { scene.deleteSelectedObject(); } 
             else if (key >= '0' && key <= '9' || key == '.' || key == '-') {
                 scaleInputBuffer += key;
                 isTypingScale = true;
@@ -471,7 +490,10 @@ void keyboard(unsigned char key, int x, int y) {
 
                         bool isAdditive = (currentTransformMode == TransformMode::ROTATE);
 
-                        if (currentEditAxis == EditAxis::X) {
+                        if (currentEditAxis == EditAxis::ALL) {
+                            if (isAdditive) { targetVec->x += val; targetVec->y += val; targetVec->z += val; } 
+                            else { targetVec->x = val; targetVec->y = val; targetVec->z = val; }
+                        } else if (currentEditAxis == EditAxis::X) {
                             if (isAdditive) targetVec->x += val; else targetVec->x = val;
                         } else if (currentEditAxis == EditAxis::Y) {
                             if (isAdditive) targetVec->y += val; else targetVec->y = val;
@@ -569,10 +591,41 @@ void mouse(int button, int state, int x, int y) {
 }
 
 void mouseWheel(int wheel, int direction, int x, int y) {
+    Vector3 targetPoint = {0.0f, 0.0f, 0.0f};
+    bool hasTarget = false;
+    
+    if (scene.selectedObjectId != -1) {
+        for (const auto& obj : scene.objects) {
+            if (obj.id == scene.selectedObjectId) {
+                targetPoint = obj.position;
+                hasTarget = true;
+                break;
+            }
+        }
+    }
+
     if (direction > 0) {
         cameraDistance = std::max(1.0f, cameraDistance - 1.0f); 
+        if (hasTarget) {
+            cameraTarget.x += (targetPoint.x - cameraTarget.x) * 0.15f;
+            cameraTarget.y += (targetPoint.y - cameraTarget.y) * 0.15f;
+            cameraTarget.z += (targetPoint.z - cameraTarget.z) * 0.15f;
+        } else {
+            cameraTarget.x += (0.0f - cameraTarget.x) * 0.15f;
+            cameraTarget.y += (0.0f - cameraTarget.y) * 0.15f;
+            cameraTarget.z += (0.0f - cameraTarget.z) * 0.15f;
+        }
     } else {
         cameraDistance += 1.0f;
+        if (hasTarget) {
+            cameraTarget.x -= (targetPoint.x - cameraTarget.x) * 0.15f;
+            cameraTarget.y -= (targetPoint.y - cameraTarget.y) * 0.15f;
+            cameraTarget.z -= (targetPoint.z - cameraTarget.z) * 0.15f;
+        } else {
+            cameraTarget.x -= (0.0f - cameraTarget.x) * 0.15f;
+            cameraTarget.y -= (0.0f - cameraTarget.y) * 0.15f;
+            cameraTarget.z -= (0.0f - cameraTarget.z) * 0.15f;
+        }
     }
     glutPostRedisplay();
 }
@@ -640,7 +693,9 @@ void motion(int x, int y) {
                     float newY = initialTransformValue.y;
                     float newZ = initialTransformValue.z;
 
-                    if (currentEditAxis == EditAxis::X) {
+                    if (currentEditAxis == EditAxis::ALL) {
+                        newX += delta; newY += delta; newZ += delta;
+                    } else if (currentEditAxis == EditAxis::X) {
                         newX += delta;
                     } else if (currentEditAxis == EditAxis::Y) {
                         newY += delta;

@@ -13,4 +13,6 @@ public:
     void drawAll();
     bool saveScene(const std::string& filename);
     bool loadScene(const std::string& filename);
+    void duplicateSelectedObject();
+    void deleteSelectedObject();
 };

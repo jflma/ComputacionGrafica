@@ -21,6 +21,40 @@ void SceneManager::drawAll() {
     }
 }
 
+void SceneManager::duplicateSelectedObject() {
+    if (selectedObjectId == -1) return;
+    
+    Object3D* src = nullptr;
+    for (auto& obj : objects) {
+        if (obj.id == selectedObjectId) {
+            src = &obj;
+            break;
+        }
+    }
+    
+    if (src) {
+        Object3D newObj = *src; 
+        newObj.id = nextId++;
+        newObj.position.x += 1.0f;
+        objects.push_back(newObj);
+        selectedObjectId = newObj.id;
+        std::cout << "Objeto clonado - Nuevo ID: " << newObj.id << "\n";
+    }
+}
+
+void SceneManager::deleteSelectedObject() {
+    if (selectedObjectId == -1) return;
+    
+    for (auto it = objects.begin(); it != objects.end(); ++it) {
+        if (it->id == selectedObjectId) {
+            objects.erase(it);
+            std::cout << "Objeto " << selectedObjectId << " eliminado.\n";
+            selectedObjectId = -1;
+            break;
+        }
+    }
+}
+
 bool SceneManager::saveScene(const std::string& filename) {
     std::ofstream file(filename);
     if (!file.is_open()) return false;
