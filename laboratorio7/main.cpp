@@ -163,6 +163,9 @@ int perspectiveStep = 0;
 Vector3 pendingPos = {0.0f, 0.0f, 0.0f};
 float pendingScale = 1.0f;
 
+bool isRotatingCamera = false;
+int lastCamMouseX = 0, lastCamMouseY = 0;
+
 enum class EditAxis { X, Y, Z };
 EditAxis currentEditAxis = EditAxis::X;
 enum class TransformMode { TRANSLATE, ROTATE, SCALE };
@@ -438,7 +441,7 @@ void createMenu() {
     glutAttachMenu(GLUT_RIGHT_BUTTON);
 }
 
-void reshape(int w, int h); // Forward declaration
+void reshape(int w, int h); 
 
 void keyboard(unsigned char key, int x, int y) {
     if (currentState == EditorState::INPUTTING_PERSPECTIVE_PARAMS) {
@@ -614,9 +617,14 @@ void mouse(int button, int state, int x, int y) {
                             break;
                         }
                     }
+                } else {
+                    isRotatingCamera = true;
+                    lastCamMouseX = x;
+                    lastCamMouseY = y;
                 }
             }
         } else if (state == GLUT_UP) {
+            isRotatingCamera = false;
             if (currentState == EditorState::TRANSFORMING_SELECTED_OBJECT) {
                 if (scene.selectedObjectId != -1 && currentTransformMode == TransformMode::ROTATE) {
                     for (auto& o : scene.objects) {
@@ -628,6 +636,14 @@ void mouse(int button, int state, int x, int y) {
                 }
                 currentState = EditorState::IDLE;
             }
+        }
+    } else if (button == GLUT_MIDDLE_BUTTON) {
+        if (state == GLUT_DOWN) {
+            isRotatingCamera = true;
+            lastCamMouseX = x;
+            lastCamMouseY = y;
+        } else if (state == GLUT_UP) {
+            isRotatingCamera = false;
         }
     }
     glutPostRedisplay();
@@ -643,6 +659,22 @@ void mouseWheel(int wheel, int direction, int x, int y) {
 }
 
 void motion(int x, int y) {
+    if (isRotatingCamera) {
+        float dx = (float)(x - lastCamMouseX);
+        float dy = (float)(y - lastCamMouseY);
+
+        cameraAngleY += dx * 0.4f;
+        cameraAngleX += dy * 0.4f;
+
+        if (cameraAngleX > 89.0f) cameraAngleX = 89.0f;
+        if (cameraAngleX < -89.0f) cameraAngleX = -89.0f;
+
+        lastCamMouseX = x;
+        lastCamMouseY = y;
+        glutPostRedisplay();
+        return;
+    }
+
     if (currentState == EditorState::TRANSFORMING_SELECTED_OBJECT) {
         if (scene.selectedObjectId != -1) {
             Object3D* obj = nullptr;
@@ -730,7 +762,9 @@ int main(int argc, char** argv) {
 
     std::cout << "EDITOR 3D \n";
     std::cout << "Click Derecho: Abrir menu para agregar objetos.\n";
-    std::cout << "Camara Libre (gluLookAt):\n";
+    std::cout << "Camara Libre (gluLookAt) y Trackball:\n";
+    std::cout << "- Click Izquierdo (en el vacio) + Arrastrar: Rotar camara (Trackball).\n";
+    std::cout << "- Rueda del Mouse (Click Central) + Arrastrar: Rotar camara.\n";
     std::cout << "- Flechas: Rotar camara.\n";
     std::cout << "- SHIFT + Flechas: Movimiento Lateral y Vertical.\n";
     std::cout << "- CTRL + Flechas (Arriba/Abajo): Movimiento Frontal (Avanzar/Retroceder).\n";
